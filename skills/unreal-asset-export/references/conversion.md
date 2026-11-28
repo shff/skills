@@ -1,0 +1,47 @@
+# Extraction and conversion
+
+## Containers and inventory
+
+- Use [retoc](https://github.com/trumank/retoc) to inspect IoStore containers, inventory chunks, and extract indexed paths. Keep each table with its data partitions and retain the global container. Use raw extraction for unnamed chunks when needed. A directory-index extraction can omit shader code and global script objects. Check chunk sizes and inventory coverage against the table of contents.
+- Use [repak](https://github.com/trumank/repak) or UnrealPak for Pak entries. Match the compression backend to the archive. Use a provided authorized key if encrypted. Inspect engine metadata and the asset registry, since container version alone does not identify the exact engine build.
+- A compatible [CUE4Parse](https://github.com/FabianFG/CUE4Parse) reader and its conversion library can read cooked assets and export common formats. Test one asset of each important class before batching. Check platform dependencies, engine-version settings, and matching .usmap coverage. If using retoc to convert Zen packages to traditional cooked packages for another reader, carry all sidecars forward.
+
+## Meshes and animation
+
+- Verify the LOD, vertex and index counts, normals, UV sets, and triangle winding. Recover the material slot table from the serialized mesh and map each LOD section's material index, first index, and triangle count. For a section recovered by byte inspection, corroborate boundaries with the cooked index buffer or section vertex ranges. The registry's dependency list is not a slot table.
+- Resolve material instances, parent defaults and overrides through package references and serialized parameters. Bind base color, normal, emissive, opacity, and packed masks according to the actual material and texture data. Use sRGB for color and linear sampling for normals and masks. Standard ORM uses red for occlusion, green for roughness, and blue for metallic. Check conventions before using filename-based matches. Report ambiguous bindings and approximate shader effects such as glass, layered materials, and procedural effects.
+- Embed images into GLB buffer views and bind every recoverable primitive to its material. Preserve UV channel selection where relevant. Verify all accessors, section counts, embedded image ranges, and material indices. Inspect visual samples that exercise multiple material sections.
+- Preserve skeleton hierarchy, inverse bind matrices, vertex joint indices and weights where available. Map animation tracks to their actual bones and use the matching skeleton. Verify timing, finite transforms and quaternions, and visible deformation on a rigged mesh. When only tracks and bones are recovered, export a labeled skeleton preview. Keep additive clips with their base pose or identify their local deltas and required reference pose.
+
+## Layered materials and assembled scenes
+
+- Trace each texture through the serialized parameter binding, including its layer index, parent defaults, and instance overrides. Battle Arena binds some images ending in `_BC` to `Mask Tx`. A suffix, dependency list, or image color alone cannot establish a texture's role.
+- Test a representative multi-material mesh before batching. Bake layered materials from their source inputs when the shader or a verified equivalent is available. If the blend must be approximated, record the source maps and assumptions. Track verified bindings, approximated bakes, fallback textures, and unresolved slots separately.
+- Assemble from the level's placed components, retaining each mesh reference and transform. Check co-located meshes before judging what a single asset should contain. For example, the Battle Arena seating base and seat blocks are separate meshes with matching placements. Include each structural component within scope.
+- Compare a representative area in the assembled GLB with the Unreal reference. Check texture roles, material overrides, UV scale, and nearby geometry in addition to file structure. Report coverage by placed mesh section across the full scene. Embedded texture counts alone measure packaging, while a visual comparison tests fidelity.
+
+### Recovering a cooked vertex-paint blend
+
+1. Match the rendered primitive to its material instance, including any component material override. Read the mesh's LOD color buffer and the placed component's LOD override color buffer. The base mesh can have no vertex colors while the level carries paint. Check color channel order and vertex count against the mesh's index and vertex buffers. Battle Arena's two ring placements share geometry and have different painted colors.
+2. Recover the compiled shader for the material instance. For an IoStore build, retoc's shader-only legacy conversion can emit shader archives and an asset-info index. Follow the asset's shader-map hash to its pixel shaders and select a base-pass permutation that consumes the material and vertex-color inputs. Disassemble its DXBC or DXIL with a compatible reader. Check the input signature and trace output expressions back to textures, vertex channels, and shader constants.
+3. Resolve constants and texture slots from the cooked shader-map data. Inspect its serialized name fixups, texture parameter table, numeric defaults, and uniform preshader headers and fields. Follow the preshader instructions into buffer component offsets and apply the material instance's explicit parameter overrides. Check the structures against the archive version and the shader's declared register layout.
+4. Bake on the mesh using interpolated paint, source UVs, and the component's transform for world-space samples. Evaluate the recovered equations using the source masks, texture channels, color spaces, and sampler addressing. Battle Arena's ring shader uses red and green vertex paint, world-space noise, and packed texture channels rather than treating RGB directly as layer weights. Use an output UV atlas where repeated source UVs would overlap. A planar top-surface test is suitable only for the faces it covers.
+5. Test the bake on representative source placements, then verify the full GLB after integration. Compare the scene transforms and embedded bakes with the standalone test. Different paint or world-space sampling can require separate bakes for instances of the same mesh. Inventory other shader families and permutations before expanding. A verified ring bake does not establish wall, seating, or floor materials. State which channels and surfaces were baked and which still need visual verification.
+
+### Check baked pixels and tangent space
+
+- Verify the numeric range at each stage of a bake. Keep linear color and blend weights in floating point, convert base color to sRGB at output, and quantize to eight-bit values once. Abandoned Mansion's first bake passed byte-valued pixels through a second normalized conversion. It produced valid PNGs whose nonzero channels clipped to white.
+- Reopen the embedded PNG and compare its decoded pixels with the intended atlas. Inspect brightness, color variation, and clipping on covered texels. Test the material in a viewer with the actual UV set before declaring it usable. A bright wall with a faint pattern can be a clipped bake even when the texture binding and UVs are valid.
+- Recover each material family's blend from its own shader. The mansion wallpaper and floor shader first blends A and B with red vertex paint, then blends that result with C using green paint. Verify per-instance overrides and use stored mesh colors or the verified engine default where there is no instance paint.
+- When baking to a new UV atlas, preserve or reconstruct a compatible tangent basis before binding baked normals. Verify normal orientation and shading in the target viewer. Track regenerated color and roughness maps separately from any normal maps that remain unbound.
+
+## Other assets
+
+| Asset | Usable export and checks |
+|---|---|
+| Textures | Export the highest packaged mip to PNG when appropriate. Use DDS or another suitable format to preserve HDR or precision. Emit separate cube faces or volume slices with clear labels. Verify dimensions, channels, and decoding from inline data or the correct bulk offset. |
+| Audio | Export WAV and verify channels, sample rate, frame count, and a representative playback. For Bink SoundWave assets, reconstruct the stream from its header and ordered payloads and use a compatible decoder such as [vgmstream](https://github.com/vgmstream/vgmstream). |
+| Fonts and text | Identify the actual font signature before copying a raw font payload as TTF or OTF. Decode localization resources to CSV with namespace, key, and text. Retain packaged PNGs, SVGs, and text files that already open directly as applicable. |
+| Maps and structured assets | Export verified object properties, relationships, and tables as JSON or CSV. Export scene placement only when actor transforms, component hierarchy, and mesh references are recovered. Label registry and package summaries as metadata. Cooked builds may omit editor graphs and source data. |
+
+Deliver a compact coverage report for broad exports. Include input identity, output paths and counts, which files carry textures or animation bindings, and any failures or approximations. For animation, distinguish playable skinned assets, skeleton previews, and additive transform data. For mesh files, distinguish textured exports from geometry or material-slot-only exports.
