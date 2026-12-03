@@ -1,0 +1,21 @@
+# Material atlases
+
+## Select candidates
+
+Start with multi-material meshes whose active materials have the same shading parameters, alpha mode, sidedness, UV channel, and sampler behavior. The tested path uses opaque materials with base color, normal, and shared occlusion/metallic-roughness textures. Choose compatible primitives with identical attribute layouts so they can be merged into one draw. Normalize default material values when comparing. Materials with different rendering behavior, such as glass, can be kept as separate draws in a partial atlas.
+
+Resolve slots to embedded images and determine whether different materials already share the same texture tuple. If they do and have compatible settings, merge their primitives without re-encoding textures or touching UVs. Otherwise pack three co-registered atlases, one each for base color, normal, and ORM. Preserve alpha in an alpha-dependent atlas and do not mix blend and opaque surfaces in a draw. Keep the data-map channels intact and respect their color-space interpretation.
+
+Treat one mesh object and one draw call as different outcomes. A unified model can keep separate glass, emissive, or transmissive primitives. Conversely, movable chess pieces, books, doors, or modular parts can share atlases without being combined into one object. Keep their nodes and transforms and merge compatible primitives within each node. Measure draw calls per scene placement and report whether independent movement changes.
+
+For compatible materials that differ only by a metallic scalar, bake that scalar into the metallic channel of each tile and use a common factor. When a tile must remain exactly nonmetallic, store the packed data atlas losslessly and verify its blue channel is zero in that tile and its padding. Keep any unrelated material and its textures intact.
+
+## Build and verify
+
+- Give every material the same tile position in all three atlases. The cabinet preview used a four-by-two grid of 512-pixel cells with eight pixels of padding on every edge, leaving 496 pixels of content per cell and producing 2048 × 1024 atlases. Use fewer cells for smaller groups. If an atlas dimension cap is required, size the cells to satisfy it.
+- Fill padding from the corresponding source edge. For repeat sampling, use wrapped pixels from the opposite edge. Keep padding inside each cell and use clamp wrapping for the combined atlas. Inspect mipmapped seams at distance because padding only delays bleed at coarse mip levels.
+- For each triangle under repeat sampling, find its integer UV cell independently on each axis. A triangle wholly in one cell can be shifted by that cell's integer offset, then scaled and translated into the tile. Computing UV modulo separately per corner is incorrect at repeat seams and can stretch imagery across a tile. Duplicate vertices when the same original vertex needs different remapped coordinates on different triangles.
+- For triangles crossing a repeat boundary, clip the triangle into each intersected integer UV cell and triangulate the resulting polygons. Track barycentric weights to interpolate position and every attribute. Preserve orientation, normalize newly interpolated normals and tangent directions, and preserve tangent handedness on each side. Check that the signed areas in barycentric space add up to the source triangle. A few seam splits are straightforward. Thousands of crossing triangles warrant a different atlas layout, deliberate rebaking, or leaving the material tiled.
+- Keep unaffected primitives and their original mesh attributes, texture bytes, and material settings. Interleaved or shared source views can be extracted by accessor span when rebuilding. Simply copying the whole source view for one remaining primitive can erase the atlas savings.
+
+Verify every remapped UV against its intended tile and source cell, original geometry at corners, index bounds, triangle coverage and any additional split triangles, atlased image dimensions, draw-call count, and file size. Compare preview shading, mipmapped seams, and fine detail in the target viewer. Atlasing at original texel density primarily reduces draw calls. A smaller source tile resolution is a separate quality tradeoff.
